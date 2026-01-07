@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.db import models
+from django.db.models import Count, Q
 from django.contrib.auth.models import User
 
 class Author(models.Model):
@@ -35,12 +38,23 @@ class Member(models.Model):
     def __str__(self):
         return self.user.username
 
+    @staticmethod
+    def get_top_members(number_of_members: int):
+        top_active_members = Count("loan", filter=Q(loan__is_returned=False))
+        return Member.objects.annotate(active_loans=top_active_members)\
+            .filter(active_loans__gt=0).order_by('-active_loans')[:number_of_members]
+
 class Loan(models.Model):
     book = models.ForeignKey(Book, related_name='loans', on_delete=models.CASCADE)
     member = models.ForeignKey(Member, related_name='loans', on_delete=models.CASCADE)
     loan_date = models.DateField(auto_now_add=True)
     return_date = models.DateField(null=True, blank=True)
+    due_date = models.DateField(default=True, blank=True)
     is_returned = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.book.title} loaned to {self.member.user.username}"
+
+    def extend_due_date(self, additional_days: int):
+        self.due_date += timedelta(days=additional_days)
+        return self

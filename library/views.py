@@ -1,10 +1,12 @@
 from rest_framework import viewsets, status
 from rest_framework.response import Response
+from rest_framework.pagination import PageNumberPagination
 from .models import Author, Book, Member, Loan
-from .serializers import AuthorSerializer, BookSerializer, MemberSerializer, LoanSerializer
+from .serializers import AuthorSerializer, BookSerializer, MemberSerializer, LoanSerializer, TopMemberSerializer
 from rest_framework.decorators import action
 from django.utils import timezone
 from .tasks import send_loan_notification
+
 
 class AuthorViewSet(viewsets.ModelViewSet):
     queryset = Author.objects.all()
@@ -45,10 +47,46 @@ class BookViewSet(viewsets.ModelViewSet):
         book.save()
         return Response({'status': 'Book returned successfully.'}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['get'])
+    def get_books(self, request, pk=None):
+        books = Book.objects.prefetch_related("author")
+
+        # Paginate records from the DB
+        page = self.paginate_queryset(books)
+
+        # Serialize the records
+        serializer = self.get_serializer(page, many=True)
+        return Response({'status': 'Book returned successfully.', 'books': serializer.data}, status=status.HTTP_200_OK)
+
 class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.all()
     serializer_class = MemberSerializer
 
+    @action(detail=False, methods=['get'])
+    def top_active(self, request, pk=None):
+
+        no_top_members: int = request.data.get("no_top_members", 5)
+        members = Member.get_top_members(number_of_members=no_top_members)
+
+        serializer = TopMemberSerializer(instance=members, many=True)
+
+        return Response({'status': 'Top active members returned successfully.', 'books': serializer.data}, status=status.HTTP_200_OK)
+
 class LoanViewSet(viewsets.ModelViewSet):
     queryset = Loan.objects.all()
     serializer_class = LoanSerializer
+    pagination_class = PageNumberPagination
+
+    @action(detail=True, methods=['post'], url_name="extend_due_date")
+    def extend_due_date(self, request, pk=None):
+        try:
+            loan = Loan.objects.get(pk=pk, is_returned=False)
+        except Loan.DoesNotExist:
+            return Response({'error': 'Active loan does not exist.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        additional_days: int = request.data.get("additional_days", 0)
+
+        # Extend loan's due date
+        loan.extend_due_date(additional_days=additional_days)
+        loan.save()
+        return Response({'status': 'Book returned successfully.'}, status=status.HTTP_200_OK)
